@@ -1,0 +1,215 @@
+# Jellyfin Server – HDD Failure Following Power Interruption
+
+**Incident Date:** December 14–16, 2026  
+**System:** Dell OptiPlex 7050 SFF  
+**Hypervisor:** Proxmox VE  
+**Virtual Machine:** Ubuntu Jellyfin Server (VM ID 100)  
+**Affected Hardware:** WD Blue 4TB HDD  
+**Status:** HDD removed from service; storage replacement in progress.
+
+---
+
+## 1. Incident Overview
+
+On December 14, 2026, a power flicker occurred at the house. Following the interruption, the Jellyfin server was unable to start its Ubuntu virtual machine in Proxmox.
+
+Proxmox returned the following error:
+
+```text
+TASK ERROR: stat for '/dev/sda' failed - No such file or directory
+```
+
+Initially, this appeared to be a possible Proxmox configuration issue. Further investigation revealed that the host was no longer detecting the 4TB WD Blue HDD.
+
+The HDD contained the Jellyfin media library, including a large collection of movies and other media accumulated over an extended period.
+
+## 2. Existing Server Configuration
+
+| Component | Configuration |
+|---|---|
+| Host | Dell OptiPlex 7050 SFF |
+| CPU | Intel Core i5-7600 |
+| RAM | 16GB DDR4 |
+| Boot Drive | Samsung 970 EVO Plus 250GB NVMe |
+| Hypervisor | Proxmox VE 9.1 |
+| VM ID | 100 |
+| VM Name | ubuntu-jellyfin |
+| Guest OS | Ubuntu 24.04 |
+| VM RAM | 6GB |
+| VM CPU Allocation | 4 cores |
+| System Virtual Disk | 32GB |
+| Secondary Virtual Disk | 32GB |
+| Media Storage | WD Blue 4TB HDD |
+
+The physical HDD was passed directly into the Ubuntu VM using `/dev/sda`.
+
+Relevant VM configuration:
+
+```text
+scsi0: local-lvm:vm-100-disk-1,iothread=1,size=32G
+scsi1: /dev/sda,size=3907018584K
+virtio0: media-hhd:100/vm-100-disk-0.qcow2,iothread=1,size=32G
+```
+
+The missing `/dev/sda` device prevented Proxmox from starting the VM.
+
+## 3. Troubleshooting & Diagnostics
+
+### December 15 – Initial Investigation
+
+Accessed the Proxmox host shell and ran:
+
+```bash
+lsblk -o NAME,SIZE,MODEL,SERIAL,FSTYPE,MOUNTPOINTS
+```
+
+Results showed:
+
+- Samsung 970 EVO Plus NVMe: Detected.
+- DVD-ROM: Detected.
+- WD Blue 4TB HDD: Not detected.
+
+Checked persistent device identifiers:
+
+```bash
+ls -l /dev/disk/by-id/
+```
+
+No identifier corresponding to the WD Blue HDD was present.
+
+Inspected the VM configuration:
+
+```bash
+qm config 100
+```
+
+Confirmed that VM 100 was configured to access the missing physical device through `/dev/sda`.
+
+### SATA Controller Diagnostics
+
+Ran:
+
+```bash
+dmesg | grep -iE 'ata|sata|scsi|error|failed'
+```
+
+Relevant output:
+
+```text
+ahci 0000:00:17.0: AHCI vers 0001.0301
+ata1: SATA link down
+ata2: SATA link up 1.5 Gbps
+ata2.00: ATAPI: HL-DT-ST DVD-ROM DU90N
+ata3: SATA link down
+ata1: found unknown device (class 0)
+```
+
+Additional check:
+
+```bash
+ls /dev/sd*
+```
+
+Returned:
+
+```text
+ls: cannot access '/dev/sd*': No such file or directory
+```
+
+This confirmed that the Proxmox host was not registering any SATA block devices.
+
+### Physical Symptoms
+
+During startup, the computer exhibited:
+
+- Noticeably longer boot times.
+- A short HDD spin-up/whirring sound.
+- Two quick beeps repeating every couple of seconds.
+- HDD never successfully appearing in Proxmox.
+
+The OptiPlex power button remained solid white.
+
+### Hardware Isolation Test
+
+To determine whether the HDD was responsible for the startup problems:
+
+1. Completely shut down Proxmox.
+2. Disconnected power from the computer.
+3. Disconnected both SATA power and SATA data cables from the WD Blue HDD.
+4. Restarted the computer without the HDD connected.
+
+**Result:**
+
+The OptiPlex booted immediately and returned to its normal startup behavior.
+
+This strongly isolated the problem to the HDD or its associated connections.
+
+The HDD was treated as failed and removed from service.
+
+## 4. Root Cause Assessment
+
+The exact failure mechanism was not established.
+
+The most likely possibilities were:
+
+- Internal HDD electronic failure.
+- Mechanical failure preventing successful initialization.
+- Power-related damage following the December 14 power interruption.
+- SATA connection or power delivery failure.
+
+The fact that the computer booted normally with the HDD disconnected strongly suggested that the drive or its connection was interfering with normal startup.
+
+The drive's condition was not independently confirmed through SMART diagnostics or a secondary computer.
+
+**Conclusion:** The WD Blue 4TB HDD became undetectable following the power interruption and was removed from service pending warranty replacement.
+
+## 5. Storage Replacement Plan
+
+On December 16, 2026, two 2TB SATA SSDs were purchased to replace the failed HDD.
+
+Planned storage arrangement:
+
+| Drive | Intended Purpose |
+|---|---|
+| 2TB SATA SSD #1 | Primary Jellyfin media storage |
+| 2TB SATA SSD #2 | Additional media storage |
+| WD Blue 4TB replacement HDD | Media backup |
+
+The original WD Blue HDD is believed to be eligible for factory warranty replacement.
+
+The replacement HDD will be used as a backup destination rather than primary media storage.
+
+This provides a separation between the primary media library and its backup.
+
+## 6. Future Improvements
+
+Following this incident, several improvements are worth implementing.
+
+### Storage Reliability
+- Use persistent disk identifiers (`/dev/disk/by-id/`) instead of `/dev/sda` for physical disk passthrough.
+- Configure regular backups of the media library.
+- Monitor SMART health information.
+- Monitor disk temperatures and errors.
+
+### Power Protection
+- Consider installing a UPS to protect the Proxmox host and attached storage.
+- Configure automatic shutdown when UPS battery levels become critical.
+- Investigate surge protection and power conditioning.
+
+### Backup Strategy
+- Keep the replacement 4TB HDD dedicated to backups.
+- Establish a regular backup schedule.
+- Verify backup integrity periodically.
+- Avoid relying on a single physical drive for the entire media collection.
+
+---
+
+## 7. Lessons Learned
+
+1. A missing physical device can prevent a Proxmox VM from starting when that device is passed directly into the VM.
+2. `/dev/sda` is not a permanent identifier and should not be relied upon when configuring physical disk passthrough.
+3. A power interruption can expose hardware weaknesses or cause storage failures.
+4. Disconnecting an individual component is an effective way to isolate hardware-related startup problems.
+5. Media servers need a dedicated backup strategy, especially when the media collection represents many hours of work.
+
+**Final Status:** Proxmox host operational. Ubuntu Jellyfin VM preserved. Original media HDD removed from service. Two SATA SSDs purchased for replacement storage, with a warranty replacement HDD planned for backup purposes.
